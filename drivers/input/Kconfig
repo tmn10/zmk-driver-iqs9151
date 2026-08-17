@@ -418,6 +418,25 @@ config INPUT_IQS9151_DRAG_LOCK_RELEASE_TAP_CLICK_ENABLE
       that should not fire stray clicks. 2F/3F drag-lock releases are
       always silent regardless of this option.
 
+config INPUT_IQS9151_2F_SWIPE_ENABLE
+    bool "IQS9151 two-finger horizontal swipe enable"
+    default n
+    help
+      Emit a one-shot BTN_8 / BTN_9 click when a two-finger contact
+      travels horizontally past INPUT_IQS9151_2F_SWIPE_THRESHOLD.
+      The horizontal axis can only serve one purpose, so this is meant
+      to be paired with INPUT_IQS9151_SCROLL_X_ENABLE=n. Vertical
+      scroll keeps priority: once scroll mode has started, the swipe
+      is suppressed until every finger lifts.
+
+config INPUT_IQS9151_2F_SWIPE_THRESHOLD
+    int "IQS9151 two-finger swipe threshold"
+    range 0 1000
+    default 200
+    help
+      Accumulated horizontal centroid travel that triggers a
+      two-finger swipe (driver-side).
+
 config INPUT_IQS9151_3F_SWIPE_THRESHOLD
     int "IQS9151 three-finger swipe threshold"
     range 0 1000

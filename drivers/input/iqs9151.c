@@ -91,6 +91,7 @@ LOG_MODULE_REGISTER(iqs9151, CONFIG_INPUT_IQS9151_LOG_LEVEL);
 #endif
 #define TWO_FINGER_TAP_MOVE CONFIG_INPUT_IQS9151_2F_TAP_MOVE
 #define TWO_FINGER_SCROLL_START_MOVE CONFIG_INPUT_IQS9151_2F_SCROLL_START_MOVE
+#define TWO_FINGER_SWIPE_THRESHOLD CONFIG_INPUT_IQS9151_2F_SWIPE_THRESHOLD
 #define TWO_FINGER_PINCH_START_DISTANCE CONFIG_INPUT_IQS9151_2F_PINCH_START_DISTANCE
 #define TWO_FINGER_PINCH_WHEEL_DIV 12
 #define TWO_FINGER_PINCH_WHEEL_GAIN_X10 CONFIG_INPUT_IQS9151_2F_PINCH_WHEEL_GAIN_X10
@@ -134,6 +135,7 @@ enum iqs9151_two_finger_mode {
     IQS9151_2F_MODE_NONE = 0,
     IQS9151_2F_MODE_SCROLL,
     IQS9151_2F_MODE_PINCH,
+    IQS9151_2F_MODE_SWIPE,
 };
 struct iqs9151_one_finger_state {
     bool active;
@@ -172,6 +174,7 @@ struct iqs9151_two_finger_result {
     bool pinch_active;
     bool pinch_started;
     bool pinch_ended;
+    bool swipe_ended;
     int16_t scroll_x;
     int16_t scroll_y;
     int16_t pinch_wheel;
@@ -1607,13 +1610,31 @@ static void iqs9151_two_finger_update(struct iqs9151_data *data,
 #endif
 
         if (state->mode == IQS9151_2F_MODE_NONE && !state->hold_sent) {
-            const int32_t abs_center =
-                MAX(iqs9151_abs32(state->centroid_dx), iqs9151_abs32(state->centroid_dy));
+            const int32_t abs_dx = iqs9151_abs32(state->centroid_dx);
+            const int32_t abs_dy = iqs9151_abs32(state->centroid_dy);
+            const int32_t abs_center = MAX(abs_dx, abs_dy);
             const int32_t abs_dist = iqs9151_abs32(state->distance_delta);
             const bool scroll_enabled = IS_ENABLED(CONFIG_INPUT_IQS9151_SCROLL_X_ENABLE) ||
                                         IS_ENABLED(CONFIG_INPUT_IQS9151_SCROLL_Y_ENABLE);
+            /* Only the axes that actually emit wheel events may start scroll
+             * mode. Without this, a horizontal drag with SCROLL_X disabled
+             * still locks the session into a silent scroll and no other 2F
+             * gesture can ever trigger. */
+            const int32_t scroll_move =
+                MAX(IS_ENABLED(CONFIG_INPUT_IQS9151_SCROLL_X_ENABLE) ? abs_dx : 0,
+                    IS_ENABLED(CONFIG_INPUT_IQS9151_SCROLL_Y_ENABLE) ? abs_dy : 0);
+            const bool swipe_detected = IS_ENABLED(CONFIG_INPUT_IQS9151_2F_SWIPE_ENABLE) &&
+                                        abs_dx >= TWO_FINGER_SWIPE_THRESHOLD &&
+                                        abs_dx > abs_dy;
 
-            if (scroll_enabled && abs_center >= TWO_FINGER_SCROLL_START_MOVE) {
+            if (swipe_detected) {
+                const uint16_t key = (state->centroid_dx < 0) ? INPUT_BTN_9 : INPUT_BTN_8;
+
+                iqs9151_report_key_event(dev, key, true, true, K_FOREVER);
+                iqs9151_report_key_event(dev, key, false, true, K_FOREVER);
+                state->mode = IQS9151_2F_MODE_SWIPE;
+                state->tap_candidate = false;
+            } else if (scroll_enabled && scroll_move >= TWO_FINGER_SCROLL_START_MOVE) {
                 state->mode = IQS9151_2F_MODE_SCROLL;
                 result->scroll_started = true;
                 state->tap_candidate = false;
@@ -1654,6 +1675,8 @@ static void iqs9151_two_finger_update(struct iqs9151_data *data,
         result->scroll_ended = true;
     } else if (state->mode == IQS9151_2F_MODE_PINCH) {
         result->pinch_ended = true;
+    } else if (state->mode == IQS9151_2F_MODE_SWIPE) {
+        result->swipe_ended = true;
     }
 
     if (state->tapdrag_second_touch) {
@@ -2240,7 +2263,7 @@ static bool iqs9151_should_suppress_cursor_for_two_finger_tail(
     bool suppress = data->two_finger_tail_suppresses_cursor;
 
     if (prev_frame->finger_count == 2U && frame->finger_count == 1U &&
-        (two_result->scroll_ended || two_result->pinch_ended)) {
+        (two_result->scroll_ended || two_result->pinch_ended || two_result->swipe_ended)) {
         suppress = true;
         data->two_finger_tail_suppresses_cursor = true;
     }
@@ -2450,6 +2473,8 @@ static bool iqs9151_update_gesture_sessions(struct iqs9151_data *data,
             two_result->scroll_ended = true;
         } else if (data->two_finger.mode == IQS9151_2F_MODE_PINCH) {
             two_result->pinch_ended = true;
+        } else if (data->two_finger.mode == IQS9151_2F_MODE_SWIPE) {
+            two_result->swipe_ended = true;
         }
         if (data->two_finger.hold_sent) {
             iqs9151_release_hold(data, dev);

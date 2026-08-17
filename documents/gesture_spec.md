@@ -175,8 +175,25 @@
     - 尾部の `finger_count==1` では `REL_X/Y` を送出しない
     - 尾部の `finger_count==1` / `1->0` では cursor inertia の seed/start を行わない
     - 抑止は全指離し (`finger_count==0`) まで維持する
-- Scroll/Pinch競合:
-  - 同時成立時は Scroll 優先で mode 固定
+- 2F Swipe:
+  - `CONFIG_INPUT_IQS9151_2F_SWIPE_ENABLE=y` のときのみ判定する
+  - 横軸はスクロールとスワイプで共有できないため
+    `CONFIG_INPUT_IQS9151_SCROLL_X_ENABLE=n` との併用を前提とする
+  - 条件: `mode==NONE` かつ
+    `abs(centroid_dx) >= CONFIG_INPUT_IQS9151_2F_SWIPE_THRESHOLD` かつ
+    `abs(centroid_dx) > abs(centroid_dy)`
+  - 出力: 方向別 `INPUT_BTN_8/9` click（`centroid_dx>=0` で `BTN_8`）
+  - 1ショット: 成立で `mode` を `SWIPE` に固定し、同一接触中は再送しない
+  - 終端が `2->1->0` になった場合は Scroll/Pinch と同じく
+    残り1指を 1Fカーソルへフォールバックさせない
+- Scroll開始判定:
+  - `SCROLL_START_MOVE` との比較は**有効な軸のみ**を対象とする
+  - `SCROLL_X_ENABLE=n` のとき横移動は Scroll を開始させない
+- Scroll/Pinch/Swipe競合:
+  - Scroll 開始 (50) は Swipe しきい値 (200) より手前に成立するため、
+    縦優勢の操作は常に Scroll が勝つ
+  - 横優勢かつ `SCROLL_X_ENABLE=n` のときだけ Swipe が成立する
+  - Scroll と Pinch が同時成立した場合は Scroll 優先で mode 固定
 
 ### 4.3 3F
 
@@ -243,6 +260,7 @@
   - 2F TapDrag: 1回目Tap時点から `INPUT_BTN_1` press を維持し、全指離しでrelease
   - 3F TapDrag: 1回目Tap時点から `INPUT_BTN_2` press を維持し、全指離しでrelease
 - Swipe:
+  - 2F: `INPUT_BTN_8/9` click（`2F_SWIPE_ENABLE=y` のときのみ）
   - 3F: `INPUT_BTN_3/4/5/6` click
 - Pinch:
   - `INPUT_BTN_7` press/release + `REL_WHEEL`
@@ -293,3 +311,8 @@
 - 2026-04-09: 2F scroll inertia の停止条件に新規 1F 接触 (`0->1`) を追加
   - scroll inertia 動作中に新しい 1F タッチが始まった場合は inertia を停止する
   - 既存の `2->1->0` tail 抑止仕様とは独立で、tail の `2->1` は停止条件に含めない
+- 2026-08-18: 2F 横スワイプを追加
+  - `2F_SWIPE_ENABLE` / `2F_SWIPE_THRESHOLD` を新設し `INPUT_BTN_8/9` を出力
+  - Scroll 開始判定を有効な軸のみで行うよう修正
+    （`SCROLL_X_ENABLE=n` でも横移動が Scroll を開始させ、Swipe が発火しなかった）
+  - Swipe 終端の `2->1->0` を Scroll/Pinch と同じ tail 抑止対象に追加
