@@ -276,8 +276,8 @@ struct iqs9151_data {
     uint8_t finger_history_count;
 #if IS_ENABLED(CONFIG_INPUT_IQS9151_DRAG_LOCK_ENABLE)
     uint16_t drag_lock_button;
-    /* TODO: reserved for a future timeout-based auto-release feature. */
     int64_t drag_lock_started_ms;
+    struct k_work_delayable drag_lock_timeout_work;
 #endif
 #if IS_ENABLED(CONFIG_INPUT_IQS9151_HAPTIC_FEEDBACK_ENABLE)
     struct k_work_delayable haptic_drag_buzz_work;
@@ -1087,7 +1087,41 @@ static void iqs9151_drag_lock_release_with_click(struct iqs9151_data *data,
 #endif
     LOG_DBG("drag_lock: released (no click) btn=0x%04x", btn);
 }
+
+static void iqs9151_drag_lock_timeout_work_cb(struct k_work *work) {
+    struct k_work_delayable *dwork = k_work_delayable_from_work(work);
+    struct iqs9151_data *data =
+        CONTAINER_OF(dwork, struct iqs9151_data, drag_lock_timeout_work);
+
+    /* Runs on the system workqueue like the frame handler, so state is
+     * not touched concurrently. Re-check: a touch or release may have
+     * happened after the timer was queued. */
+    if (data->drag_lock_button == 0U || data->prev_frame.finger_count != 0U) {
+        return;
+    }
+    LOG_DBG("drag_lock: auto-release after %d ms without touch",
+            CONFIG_INPUT_IQS9151_DRAG_LOCK_TIMEOUT_MS);
+    iqs9151_drag_lock_release(data, data->dev);
+}
+
+/* Called once per processed frame. Arms the auto-release timer while a
+ * lock is held with no finger on the pad; any touch (or no lock) cancels
+ * it. k_work_schedule() keeps an already-pending timer, so the timeout
+ * counts from the moment the pad became untouched. */
+static void iqs9151_drag_lock_timeout_update(struct iqs9151_data *data,
+                                             uint8_t finger_count) {
+    if (CONFIG_INPUT_IQS9151_DRAG_LOCK_TIMEOUT_MS == 0) {
+        return;
+    }
+    if (data->drag_lock_button != 0U && finger_count == 0U) {
+        (void)k_work_schedule(&data->drag_lock_timeout_work,
+                              K_MSEC(CONFIG_INPUT_IQS9151_DRAG_LOCK_TIMEOUT_MS));
+    } else {
+        (void)k_work_cancel_delayable(&data->drag_lock_timeout_work);
+    }
+}
 #else
+#define iqs9151_drag_lock_timeout_update(data, finger_count) ((void)0)
 #define iqs9151_drag_lock_arm(data, dev) ((void)0)
 #define iqs9151_drag_lock_release(data, dev) ((void)0)
 #define iqs9151_drag_lock_release_with_click(data, dev) ((void)0)
@@ -2723,6 +2757,7 @@ static void iqs9151_process_frame(struct iqs9151_data *data,
                                suppress_cursor_tail);
     iqs9151_update_prev_frame(data, frame, &prev_frame);
     iqs9151_push_finger_history(data, frame->finger_count, now_ms);
+    iqs9151_drag_lock_timeout_update(data, frame->finger_count);
 }
 
 static void iqs9151_work_cb(struct k_work *work) {
@@ -3103,6 +3138,9 @@ static int iqs9151_init(const struct device *dev) {
 #if IS_ENABLED(CONFIG_INPUT_IQS9151_HAPTIC_FEEDBACK_ENABLE)
     k_work_init_delayable(&data->haptic_drag_buzz_work, iqs9151_haptic_drag_buzz_work_cb);
 #endif
+#if IS_ENABLED(CONFIG_INPUT_IQS9151_DRAG_LOCK_ENABLE)
+    k_work_init_delayable(&data->drag_lock_timeout_work, iqs9151_drag_lock_timeout_work_cb);
+#endif
     iqs9151_inertia_state_reset(&data->inertia_scroll);
     iqs9151_inertia_state_reset(&data->inertia_cursor);
     iqs9151_ema_reset(&data->scroll_ema_x_fp, &data->scroll_ema_y_fp);
@@ -3168,6 +3206,9 @@ void iqs9151_test_context_init(void *ctx, const struct device *dev) {
 #if IS_ENABLED(CONFIG_INPUT_IQS9151_HAPTIC_FEEDBACK_ENABLE)
     k_work_init_delayable(&data->haptic_drag_buzz_work, iqs9151_haptic_drag_buzz_work_cb);
 #endif
+#if IS_ENABLED(CONFIG_INPUT_IQS9151_DRAG_LOCK_ENABLE)
+    k_work_init_delayable(&data->drag_lock_timeout_work, iqs9151_drag_lock_timeout_work_cb);
+#endif
     iqs9151_inertia_state_reset(&data->inertia_scroll);
     iqs9151_inertia_state_reset(&data->inertia_cursor);
     iqs9151_ema_reset(&data->scroll_ema_x_fp, &data->scroll_ema_y_fp);
@@ -3200,6 +3241,9 @@ void iqs9151_test_cancel_pending_work(void *ctx) {
     (void)k_work_cancel_delayable(&data->three_finger_click_work);
     (void)k_work_cancel_delayable(&data->inertia_scroll_work);
     (void)k_work_cancel_delayable(&data->inertia_cursor_work);
+#if IS_ENABLED(CONFIG_INPUT_IQS9151_DRAG_LOCK_ENABLE)
+    (void)k_work_cancel_delayable(&data->drag_lock_timeout_work);
+#endif
 #if IS_ENABLED(CONFIG_INPUT_IQS9151_HAPTIC_FEEDBACK_ENABLE)
     (void)k_work_cancel_delayable(&data->haptic_drag_buzz_work);
 #endif

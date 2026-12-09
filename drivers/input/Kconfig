@@ -388,6 +388,19 @@ config INPUT_IQS9151_DRAG_LOCK_ENABLE
       by a subsequent 1F single tap. Defaults to n to preserve existing
       behavior.
 
+config INPUT_IQS9151_DRAG_LOCK_TIMEOUT_MS
+    int "IQS9151 drag lock auto-release timeout (ms)"
+    range 0 60000
+    default 0
+    depends on INPUT_IQS9151_DRAG_LOCK_ENABLE
+    help
+      Safety net for drag lock. If the lock stays armed while no finger
+      touches the pad for this long, the held button is released
+      automatically (with the release haptic). Touching the pad again
+      before the timeout cancels it, so normal drag-lock use is not
+      affected. 0 disables (previous behavior: the lock is held until a
+      release tap, which can leave the host with a stuck button).
+
 config INPUT_IQS9151_DRAG_LOCK_RELEASE_TAP_MAX_MS
     int "IQS9151 drag lock release-tap max time (ms)"
     range 1 1000
