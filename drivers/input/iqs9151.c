@@ -2792,11 +2792,8 @@ static int iqs9151_set_interrupt(const struct device *dev, const bool en) {
 }
 
 static int iqs9151_run_ati(const struct iqs9151_config *config) {
-    uint8_t ctrl[2] = {
-        SYSTEM_CONTROL_0,
-        SYSTEM_CONTROL_1 | IQS9151_SYS_CTRL_ALP_RE_ATI | IQS9151_SYS_CTRL_TP_RE_ATI,
-    };
-    return iqs9151_i2c_write(config, IQS9151_ADDR_SYSTEM_CONTROL, ctrl, sizeof(ctrl));
+    return iqs9151_write_u16(config, IQS9151_ADDR_SYSTEM_CONTROL,
+                             IQS9151_SYS_CTRL_ALP_RE_ATI | IQS9151_SYS_CTRL_TP_RE_ATI);
 }
 
 static int iqs9151_wait_for_ati(const struct device *dev, uint16_t timeout_ms) {
@@ -2807,14 +2804,14 @@ static int iqs9151_wait_for_ati(const struct device *dev, uint16_t timeout_ms) {
         uint8_t ctrl[2];
         int ret;
 
-        iqs9151_wait_for_ready(dev, 100);
+        iqs9151_wait_for_ready(dev, 500);
         ret = iqs9151_i2c_read(cfg, IQS9151_ADDR_SYSTEM_CONTROL, ctrl, sizeof(ctrl));
         if (ret != 0) {
             return ret;
         }
 
-        if ((sys_get_le16(ctrl) &
-             (IQS9151_SYS_CTRL_ALP_RE_ATI | IQS9151_SYS_CTRL_TP_RE_ATI)) == 0U) {
+        /* ALP calibration stays queued until LP1 or LP2 (datasheet 5.7.2). */
+        if ((sys_get_le16(ctrl) & IQS9151_SYS_CTRL_TP_RE_ATI) == 0U) {
             return 0;
         }
 
@@ -3126,7 +3123,7 @@ static int iqs9151_init(const struct device *dev) {
         LOG_ERR("ATI failed (%d)", ret);
         return ret;
     }
-    LOG_DBG("ATI complete");
+    LOG_DBG("TP ATI complete");
 
     // Setup IRQ Call Back
     k_work_init(&data->work, iqs9151_work_cb);
